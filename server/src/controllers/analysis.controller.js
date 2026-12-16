@@ -43,6 +43,26 @@ export async function getByCategoryData(userId, { from, to, type } = {}) {
   ]);
 }
 
+// Total per bank for a period. Transactions only reference an account, so we
+// join account -> bank, then group by bank (several accounts at the same bank
+// merge into one total). Sorted highest first, like getByCategoryData.
+export async function getByBankData(userId, { from, to, type } = {}) {
+  const uid = new mongoose.Types.ObjectId(userId);
+  const dateMatch = parseDateRange({ from, to });
+  const resolvedType = type === "income" ? "income" : "expense";
+
+  return Transaction.aggregate([
+    { $match: { user: uid, type: resolvedType, ...dateMatch } },
+    { $lookup: { from: "accounts", localField: "account", foreignField: "_id", as: "acc" } },
+    { $unwind: "$acc" },
+    { $group: { _id: "$acc.bank", total: { $sum: "$amount" } } },
+    { $lookup: { from: "banks", localField: "_id", foreignField: "_id", as: "bank" } },
+    { $unwind: "$bank" },
+    { $sort: { total: -1 } },
+    { $project: { _id: 0, bank: "$bank.name", total: 1 } },
+  ]);
+}
+
 export async function getTrendData(userId, months) {
   const uid = new mongoose.Types.ObjectId(userId);
   const monthsNum = Math.min(Math.max(parseInt(months, 10) || 6, 1), 24);
