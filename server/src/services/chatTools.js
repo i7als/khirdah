@@ -1,4 +1,4 @@
-import { getSummaryData, getByCategoryData } from "../controllers/analysis.controller.js";
+import { getSummaryData, getByCategoryData, getByBankData } from "../controllers/analysis.controller.js";
 import { listTransactionsData } from "../controllers/transaction.controller.js";
 import { getAccountsData } from "../controllers/account.controller.js";
 
@@ -96,6 +96,26 @@ export const CHAT_TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "get_spending_by_bank",
+      description:
+        "Get spending (or income) broken down by bank for a time period, sorted highest first. Use this for questions like 'how much did I spend from each bank' or 'how much did I spend from National Bank'. Returns one total per bank; pick the entry matching the bank the user asked about.",
+      parameters: {
+        type: "object",
+        properties: {
+          period: {
+            type: "string",
+            enum: ["today", "week", "month", "year", "all"],
+            description: "Same meaning as in get_spending_summary. Defaults to all.",
+          },
+          type: { type: "string", enum: ["income", "expense"], description: "Defaults to expense." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "list_recent_transactions",
       description: "Get a list of transactions matching optional filters (merchant search, category, type, period).",
       parameters: {
@@ -139,6 +159,8 @@ export async function executeChatTool(name, args, userId) {
       return getSummaryData(userId, getPeriodRange(args.period));
     case "get_spending_by_category":
       return getByCategoryData(userId, { ...getPeriodRange(args.period), type: args.type });
+    case "get_spending_by_bank":
+      return getByBankData(userId, { ...getPeriodRange(args.period), type: args.type });
     case "list_recent_transactions": {
       const { items } = await listTransactionsData(userId, {
         search: args.search,
