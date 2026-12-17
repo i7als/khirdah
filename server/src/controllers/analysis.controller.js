@@ -11,12 +11,27 @@ function parseDateRange(query) {
   return match;
 }
 
-export async function getSummaryData(userId, { from, to } = {}) {
+// Optional account filter. `accounts` is a comma-separated string (query
+// param) or an array of account ids. Invalid ids are ignored, and if nothing
+// valid is left the filter is skipped (= all accounts). The user scope is
+// always enforced separately by `user: uid` in every $match.
+function parseAccountMatch(accounts) {
+  if (!accounts) return {};
+  const list = Array.isArray(accounts) ? accounts : String(accounts).split(",");
+  const ids = list
+    .map((id) => String(id).trim())
+    .filter((id) => /^[a-f\d]{24}$/i.test(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+  return ids.length > 0 ? { account: { $in: ids } } : {};
+}
+
+export async function getSummaryData(userId, { from, to, accounts } = {}) {
   const uid = new mongoose.Types.ObjectId(userId);
   const dateMatch = parseDateRange({ from, to });
+  const accountMatch = parseAccountMatch(accounts);
 
   const results = await Transaction.aggregate([
-    { $match: { user: uid, ...dateMatch } },
+    { $match: { user: uid, ...dateMatch, ...accountMatch } },
     { $group: { _id: "$type", total: { $sum: "$amount" } } },
   ]);
 
@@ -30,13 +45,14 @@ export async function getSummaryData(userId, { from, to } = {}) {
   return { totalIncome, totalExpense, net: totalIncome - totalExpense };
 }
 
-export async function getByCategoryData(userId, { from, to, type } = {}) {
+export async function getByCategoryData(userId, { from, to, type, accounts } = {}) {
   const uid = new mongoose.Types.ObjectId(userId);
   const dateMatch = parseDateRange({ from, to });
+  const accountMatch = parseAccountMatch(accounts);
   const resolvedType = type === "income" ? "income" : "expense";
 
   return Transaction.aggregate([
-    { $match: { user: uid, type: resolvedType, ...dateMatch } },
+    { $match: { user: uid, type: resolvedType, ...dateMatch, ...accountMatch } },
     { $group: { _id: "$category", total: { $sum: "$amount" } } },
     { $sort: { total: -1 } },
     { $project: { _id: 0, category: "$_id", total: 1 } },
@@ -46,13 +62,14 @@ export async function getByCategoryData(userId, { from, to, type } = {}) {
 // Total per bank for a period. Transactions only reference an account, so we
 // join account -> bank, then group by bank (several accounts at the same bank
 // merge into one total). Sorted highest first, like getByCategoryData.
-export async function getByBankData(userId, { from, to, type } = {}) {
+export async function getByBankData(userId, { from, to, type, accounts } = {}) {
   const uid = new mongoose.Types.ObjectId(userId);
   const dateMatch = parseDateRange({ from, to });
+  const accountMatch = parseAccountMatch(accounts);
   const resolvedType = type === "income" ? "income" : "expense";
 
   return Transaction.aggregate([
-    { $match: { user: uid, type: resolvedType, ...dateMatch } },
+    { $match: { user: uid, type: resolvedType, ...dateMatch, ...accountMatch } },
     { $lookup: { from: "accounts", localField: "account", foreignField: "_id", as: "acc" } },
     { $unwind: "$acc" },
     { $group: { _id: "$acc.bank", total: { $sum: "$amount" } } },
@@ -63,8 +80,9 @@ export async function getByBankData(userId, { from, to, type } = {}) {
   ]);
 }
 
-export async function getTrendData(userId, months) {
+export async function getTrendData(userId, months, accounts) {
   const uid = new mongoose.Types.ObjectId(userId);
+  const accountMatch = parseAccountMatch(accounts);
   const monthsNum = Math.min(Math.max(parseInt(months, 10) || 6, 1), 24);
 
   const since = new Date();
@@ -73,7 +91,7 @@ export async function getTrendData(userId, months) {
   since.setHours(0, 0, 0, 0);
 
   const results = await Transaction.aggregate([
-    { $match: { user: uid, date: { $gte: since } } },
+    { $match: { user: uid, date: { $gte: since }, ...accountMatch } },
     {
       $group: {
         _id: { year: { $year: "$date" }, month: { $month: "$date" }, type: "$type" },
@@ -109,9 +127,17 @@ export async function getByCategory(req, res, next) {
   }
 }
 
+export async function getByBank(req, res, next) {
+  try {
+    res.json(await getByBankData(req.userId, req.query));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getTrend(req, res, next) {
   try {
-    res.json(await getTrendData(req.userId, req.query.months));
+    res.json(await getTrendData(req.userId, req.query.months, req.query.accounts));
   } catch (err) {
     next(err);
   }
