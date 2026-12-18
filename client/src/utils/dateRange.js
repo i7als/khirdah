@@ -8,6 +8,11 @@ export function getDateRange(key) {
   let trendMonths = 6;
 
   switch (key) {
+    case "today": {
+      from = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+      trendMonths = 3;
+      break;
+    }
     case "week": {
       const d = new Date(now);
       d.setDate(d.getDate() - 7);
